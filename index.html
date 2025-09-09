@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Pixel Viro-Blast</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Press Start 2P', cursive;
+            background-color: #FFF0F5; /* Very light pink background */
+            color: #1a1a1a;
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            background-color: #000;
+            background-image: url('https://i.imgur.com/8l6fACv.png'); /* Pixel art cell background */
+            background-size: cover;
+            cursor: crosshair;
+            border: 4px solid #555;
+            image-rendering: pixelated;
+            image-rendering: -moz-crisp-edges;
+            image-rendering: crisp-edges;
+        }
+        .hud-display {
+            background: #eee;
+            border: 4px solid #555;
+            padding: 0.5rem 1rem;
+        }
+        #word-display-container {
+            background: #eee;
+            border: 4px solid #555;
+        }
+        .letter-slot {
+            width: 30px;
+            height: 30px;
+            border: 2px solid #555;
+            color: #666;
+            font-size: 1.2rem;
+            line-height: 1.8rem;
+            text-align: center;
+        }
+        .letter-slot.filled {
+            background-color: #90c33e;
+            color: #111;
+            border-color: #90c33e;
+        }
+        .control-btn {
+            background-color: #ddd;
+            border: 2px solid #777;
+            color: #333;
+            user-select: none;
+            -webkit-user-select: none; /* For Safari */
+        }
+        .control-btn:active {
+            background-color: #bbb;
+        }
+        #boss-health-container {
+            position: absolute;
+            top: 10px;
+            left: 10%;
+            width: 80%;
+            height: 20px;
+            background-color: #555;
+            border: 2px solid #fff;
+            display: none; /* Hidden by default */
+        }
+        #boss-health-bar {
+            width: 100%;
+            height: 100%;
+            background-color: #f87171; /* Red */
+            transition: width 0.2s linear;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-2 sm:p-4 text-xs">
+
+    <div class="w-full max-w-4xl text-center mb-2">
+        <h1 class="text-3xl md:text-4xl text-sky-500 tracking-wider">PIXEL VIRO-BLAST</h1>
+    </div>
+
+    <div class="w-full max-w-4xl flex flex-col md:flex-row items-center md:items-start justify-center gap-4">
+        <!-- Game container with reduced size -->
+        <div id="game-container" class="relative w-full max-w-sm aspect-[3/4]">
+            <canvas id="gameCanvas"></canvas>
+            <div id="boss-health-container">
+                <div id="boss-health-bar"></div>
+            </div>
+            <div id="start-screen" class="absolute inset-0 bg-black bg-opacity-80 flex flex-col justify-center items-center z-20 text-center p-4">
+                <h2 class="text-2xl text-yellow-400 font-bold mb-4">SYSTEM ALERT!</h2>
+                <p class="text-sm text-slate-300 mb-6 max-w-md leading-relaxed">You are a white blood cell defending the body. Defeat viruses, complete the target words, and prepare to face the MEGA-VIRUS boss!</p>
+                <button id="start-btn" class="px-6 py-3 bg-green-600 text-white font-bold hover:bg-green-700">START MISSION</button>
+            </div>
+        </div>
+        
+        <div class="w-full md:w-52 flex flex-col gap-4">
+            <div class="flex justify-between md:flex-col gap-4">
+                <div class="hud-display">LEVEL: <span id="level-display" class="text-blue-600">1</span></div>
+                <div class="hud-display">SCORE: <span id="score-display" class="text-blue-600">0</span></div>
+                <div class="hud-display">LIVES: <span id="lives-display" class="text-red-500"></span></div>
+            </div>
+            <div id="word-display-container" class="p-2">
+                <p class="text-center text-slate-600 mb-2">TARGET:</p>
+                <div id="word-display" class="flex flex-wrap justify-center gap-1"></div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- D-Pad Controls -->
+    <div class="grid grid-cols-3 grid-rows-2 gap-2 w-full max-w-xs mt-4 md:hidden">
+        <div></div>
+        <button id="btn-up" class="control-btn rounded-lg p-3 text-2xl col-start-2">&#9650;</button>
+        <div></div>
+        <button id="btn-left" class="control-btn rounded-lg p-3 text-2xl">&#9664;</button>
+        <button id="btn-down" class="control-btn rounded-lg p-3 text-2xl">&#9660;</button>
+        <button id="btn-right" class="control-btn rounded-lg p-3 text-2xl">&#9654;</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const levelDisplay = document.getElementById('level-display'), scoreDisplay = document.getElementById('score-display'), livesDisplay = document.getElementById('lives-display'), wordDisplay = document.getElementById('word-display');
+        const startScreen = document.getElementById('start-screen'), startBtn = document.getElementById('start-btn');
+        const bossHealthContainer = document.getElementById('boss-health-container');
+        const bossHealthBar = document.getElementById('boss-health-bar');
+        
+        let gameRunning = false, isBossBattle = false, keys = {}, bullets = [], enemyBullets = [], fallingObjects = [], particles = [];
+        let score = 0, level = 1, lives = 3, nextLetterIndex = 0;
+        let powerUp = { type: 'none', timeLeft: 0 };
+        let shootCooldown = 0, virusSpawnTimer = 120, letterSpawnTimer = 180, powerUpSpawnTimer = 1000;
+        
+        const words = ["DIET", "HEALTH", "SNACK", "HABITS", "MEDIA", "VACCINE", "DISEASE", "EXERCISE", "OBESITY", "FASTFOOD", "LIFESTYLE", "NUTRIENTS", "TUTORIAL", "PREVENTION", "PERSUASION"];
+        let currentWord = '', wordProgress = [];
+
+        const player = { x: 0, y: 0, width: 16, height: 16, speed: 3, dx: 0, dy: 0, invincible: false };
+
+        const boss = { 
+            x: 0, y: 60, width: 80, height: 80, 
+            hp: 0, maxHp: 200, 
+            attackTimer: 120, attackPattern: 0,
+            dx: 2
+        };
+
+        // --- Drawing Functions ---
+        function drawPlayer(p) {
+            if (p.invincible && Math.floor(Date.now() / 100) % 2) return;
+            ctx.fillStyle = '#fff'; // Main body
+            ctx.fillRect(p.x - p.width/2, p.y - p.height/2, p.width, p.height);
+            ctx.fillStyle = '#38bdf8'; // Cockpit
+            ctx.fillRect(p.x - p.width/4, p.y - p.height/4, p.width/2, p.height/2);
+        }
+
+        function drawVirus(v) {
+            const size = 24;
+            ctx.fillStyle = '#f87171'; // Red body
+            ctx.fillRect(v.x - size/2, v.y - size/2, size, size);
+            ctx.fillStyle = '#450a0a'; // Darker eyes
+            ctx.fillRect(v.x - 8, v.y - 8, 6, 6);
+            ctx.fillRect(v.x + 2, v.y - 8, 6, 6);
+        }
+
+        function drawLetter(l) {
+            ctx.font = '16px "Press Start 2P"';
+            ctx.fillStyle = l.isRequired ? '#90c33e' : '#ccc';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(l.char, l.x, l.y);
+        }
+
+        function drawPowerUp(p) {
+            const color = p.power === 'double' ? '#60a5fa' : '#ef4444';
+            ctx.fillStyle = color;
+            ctx.fillRect(p.x-8, p.y-8, 16, 16);
+            ctx.fillStyle = '#000';
+            ctx.font = '12px "Press Start 2P"';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(p.char, p.x, p.y);
+        }
+
+        function drawEnemyBullet(b) {
+            ctx.fillStyle = '#fbbf24'; // Amber color
+            ctx.fillRect(b.x-3, b.y-5, 6, 10);
+        }
+
+        function drawBoss(b) {
+            const size = b.width;
+            ctx.fillStyle = '#a855f7'; // Purple body
+            ctx.fillRect(b.x - size/2, b.y - size/2, size, size);
+            // Three eyes
+            ctx.fillStyle = '#000';
+            ctx.fillRect(b.x - 30, b.y - 15, 15, 15);
+            ctx.fillRect(b.x - 7.5, b.y - 15, 15, 15);
+            ctx.fillRect(b.x + 15, b.y - 15, 15, 15);
+            ctx.fillStyle = '#f87171';
+            ctx.fillRect(b.x - 25, b.y - 10, 5, 5);
+            ctx.fillRect(b.x - 2.5, b.y - 10, 5, 5);
+            ctx.fillRect(b.x + 20, b.y - 10, 5, 5);
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x, y,
+                    dx: (Math.random() - 0.5) * 4, dy: (Math.random() - 0.5) * 4,
+                    life: 30, color
+                });
+            }
+        }
+
+        function resizeCanvas() {
+            const container = document.getElementById('game-container');
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 30;
+        }
+        
+        function shuffleArray(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+        }
+
+        function initLevel(levelIndex) {
+            currentWord = words[levelIndex - 1];
+            wordProgress = Array(currentWord.length).fill('_');
+            nextLetterIndex = 0;
+            bullets = [], fallingObjects = [], enemyBullets = [];
+            powerUp = { type: 'none', timeLeft: 0 };
+            virusSpawnTimer = Math.max(30, 120 - level * 5);
+            
+            // Make player bigger on level up
+            player.width = 16 + (level-1) * 2;
+            player.height = 16 + (level-1) * 2;
+            
+            updateHUD();
+        }
+
+        function initBossBattle() {
+            isBossBattle = true;
+            fallingObjects = [], bullets = [], enemyBullets = [];
+            bossHealthContainer.style.display = 'block';
+            boss.hp = boss.maxHp;
+            boss.x = canvas.width / 2;
+            updateBossHealthBar();
+            showMessage("WARNING!", "MEGA-VIRUS DETECTED!");
+        }
+
+        function update() {
+            if (!gameRunning) return;
+            
+            // Player movement
+            player.x += player.dx;
+            player.y += player.dy;
+            if (player.x < player.width/2) player.x = player.width/2;
+            if (player.x > canvas.width - player.width/2) player.x = canvas.width - player.width/2;
+            if (player.y < player.height/2) player.y = player.height/2;
+            if (player.y > canvas.height - player.height/2) player.y = canvas.height - player.height/2;
+            
+            if (shootCooldown > 0) shootCooldown--;
+            shoot(); // Automatic firing
+
+            if (powerUp.timeLeft > 0) powerUp.timeLeft--;
+            else powerUp.type = 'none';
+            
+            // Update objects
+            bullets.forEach((b, i) => { b.y -= b.speed; if (b.y < 0) bullets.splice(i, 1); });
+            enemyBullets.forEach((b, i) => { b.y += b.speed; if (b.y > canvas.height) enemyBullets.splice(i, 1); });
+            fallingObjects.forEach((o, i) => { 
+                o.y += o.speed; 
+                if (o.type === 'virus') {
+                    if(--o.shootTimer <= 0) {
+                        enemyBullets.push({x: o.x, y: o.y, speed: 3.5});
+                        o.shootTimer = 180 + Math.random() * 60; // 3-4 seconds
+                    }
+                }
+                if (o.y > canvas.height + 20) fallingObjects.splice(i, 1); 
+            });
+            particles.forEach((p, i) => { p.x += p.dx; p.y += p.dy; if (--p.life <= 0) particles.splice(i, 1); });
+
+            handleCollisions();
+            
+            if (isBossBattle) {
+                updateBoss();
+            } else {
+                // Spawning in normal mode
+                if (--virusSpawnTimer <= 0) { spawnVirus(); virusSpawnTimer = Math.max(30, 120 - level * 5); }
+                if (--letterSpawnTimer <= 0) { spawnLetter(); letterSpawnTimer = 180; }
+                if (--powerUpSpawnTimer <= 0) { spawnPowerUp(); powerUpSpawnTimer = 1000 + Math.random() * 500; }
+
+                if (currentWord && nextLetterIndex === currentWord.length) {
+                    nextLetterIndex = -1; // Prevent re-entry
+                    level++;
+                    score += 1000;
+                    if (level > words.length) {
+                        initBossBattle();
+                    } else {
+                        showMessage("TARGET CLEARED!", "Next Level...");
+                        setTimeout(() => initLevel(level), 2000);
+                    }
+                }
+            }
+        }
+
+        function updateBoss() {
+            boss.x += boss.dx;
+            if (boss.x < boss.width/2 || boss.x > canvas.width - boss.width/2) {
+                boss.dx *= -1;
+            }
+
+            if (--boss.attackTimer <= 0) {
+                boss.attackPattern = Math.floor(Math.random() * 3); // Choose one of 3 attacks
+                
+                switch(boss.attackPattern) {
+                    case 0: // Spread shot
+                        for(let i = -2; i <= 2; i++) {
+                            enemyBullets.push({x: boss.x + i * 20, y: boss.y, speed: 3, dx: i * 0.5});
+                        }
+                        boss.attackTimer = 150;
+                        break;
+                    case 1: // Target player
+                        const angle = Math.atan2(player.y - boss.y, player.x - boss.x);
+                        enemyBullets.push({x: boss.x, y: boss.y, speed: 4, dx: Math.cos(angle)*4, dy: Math.sin(angle)*4});
+                        boss.attackTimer = 100;
+                        break;
+                    case 2: // Spawn a mini-virus
+                        spawnVirus(boss.x, boss.y);
+                        boss.attackTimer = 180;
+                        break;
+                }
+            }
+            // Need to update bullets with dx/dy
+            enemyBullets.forEach(b => {
+                if(b.dx) b.x += b.dx;
+                if(b.dy) b.y += b.dy;
+            });
+        }
+        
+        function handleCollisions() {
+            // Player bullets vs enemies/boss
+            for (let bIndex = bullets.length - 1; bIndex >= 0; bIndex--) {
+                const b = bullets[bIndex];
+
+                if(isBossBattle) {
+                     if (Math.abs(b.x - boss.x) < boss.width/2 && Math.abs(b.y - boss.y) < boss.height/2) {
+                        boss.hp--;
+                        bullets.splice(bIndex, 1);
+                        createExplosion(b.x, b.y, '#fff');
+                        updateBossHealthBar();
+                        if(boss.hp <= 0) gameOver("VICTORY!", "The MEGA-VIRUS has been neutralized!");
+                        break;
+                     }
+                }
+
+                for (let oIndex = fallingObjects.length - 1; oIndex >= 0; oIndex--) {
+                    const o = fallingObjects[oIndex];
+                    if (Math.abs(b.x - o.x) < 16 && Math.abs(b.y - o.y) < 16) {
+                        
+                        let hitTarget = false;
+                        if (o.type === 'letter') {
+                            if (o.isRequired && o.index === nextLetterIndex) {
+                                wordProgress[nextLetterIndex] = o.char;
+                                nextLetterIndex++; score += 100;
+                            }
+                            createExplosion(o.x, o.y, '#90c33e');
+                            hitTarget = true;
+                        } else if (o.type === 'virus') {
+                            score += 50;
+                            createExplosion(o.x, o.y, '#f87171');
+                            hitTarget = true;
+                        }
+
+                        if (hitTarget) {
+                            fallingObjects.splice(oIndex, 1);
+                            bullets.splice(bIndex, 1);
+                            updateHUD();
+                            break; // Bullet is gone
+                        }
+                    }
+                }
+            }
+            
+            // Player vs enemies/bullets
+            if (!player.invincible) {
+                const checkCollision = (obj) => {
+                     if (Math.abs(player.x - obj.x) < (player.width/2 + 8) && Math.abs(player.y - obj.y) < (player.height/2 + 8)) {
+                        playerHit();
+                        return true;
+                     }
+                     return false;
+                };
+
+                for (let i = fallingObjects.length - 1; i >= 0; i--) {
+                    const o = fallingObjects[i];
+                    if (o.type === 'virus') {
+                        if (checkCollision(o)) fallingObjects.splice(i,1);
+                    } else if (o.type === 'powerup') {
+                         if (Math.abs(player.x - o.x) < 20 && Math.abs(player.y - o.y) < 20) {
+                             if(o.power === 'life') {
+                                 if(lives < 5) lives++;
+                             } else {
+                                powerUp = { type: o.power, timeLeft: 600 };
+                             }
+                             fallingObjects.splice(i, 1);
+                             updateHUD();
+                         }
+                    }
+                }
+                 for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                    if (checkCollision(enemyBullets[i])) enemyBullets.splice(i,1);
+                }
+            }
+        }
+
+        function playerHit(){
+            lives--;
+            player.invincible = true;
+            setTimeout(() => player.invincible = false, 2000);
+            createExplosion(player.x, player.y, '#fff');
+            updateHUD();
+            if (lives <= 0) gameOver("GAME OVER", "The infection has won.");
+        }
+        
+        function spawnVirus(x = Math.random() * canvas.width, y = -10) { 
+            fallingObjects.push({ x: x, y: y, speed: 1 + level * 0.1, type: 'virus', shootTimer: Math.random() * 180 });
+        }
+        
+        function spawnLetter() {
+            if (nextLetterIndex < 0 || nextLetterIndex >= currentWord.length) return;
+            const nextRequiredChar = currentWord[nextLetterIndex];
+            fallingObjects.push({
+                x: Math.random() * canvas.width, y: -10, speed: 1,
+                char: nextRequiredChar, isRequired: true, index: nextLetterIndex, type: 'letter'
+            });
+        }
+        
+        function spawnPowerUp() {
+            const isLife = Math.random() < 0.2 && lives < 5; // 20% chance for a life
+            fallingObjects.push({ 
+                x: Math.random() * canvas.width, y: -10, speed: 2, 
+                type: 'powerup', 
+                power: isLife ? 'life' : 'double',
+                char: isLife ? '+' : 'D'
+            });
+        }
+
+        function shoot() {
+            if (shootCooldown > 0) return;
+            const baseCooldown = 20;
+            const bulletSize = 4;
+            
+            if (powerUp.type === 'double') {
+                bullets.push({ x: player.x - player.width/4, y: player.y - 10, width: bulletSize, height: bulletSize*2, speed: 8 });
+                bullets.push({ x: player.x + player.width/4, y: player.y - 10, width: bulletSize, height: bulletSize*2, speed: 8 });
+            } else {
+                bullets.push({ x: player.x, y: player.y - 10, width: bulletSize, height: bulletSize*2, speed: 8 });
+            }
+            shootCooldown = baseCooldown;
+        }
+
+        function draw() {
+            if (!gameRunning) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawPlayer(player);
+            bullets.forEach(b => { ctx.fillStyle = '#fef08a'; ctx.fillRect(b.x - b.width/2, b.y - b.height/2, b.width, b.height); });
+            enemyBullets.forEach(drawEnemyBullet);
+
+            fallingObjects.forEach(o => {
+                if (o.type === 'virus') drawVirus(o);
+                else if (o.type === 'letter') drawLetter(o);
+                else if (o.type === 'powerup') drawPowerUp(o);
+            });
+
+            if(isBossBattle) drawBoss(boss);
+            
+            particles.forEach(p => { ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 2, 2); });
+            requestAnimationFrame(draw);
+        }
+
+        function gameLoop() {
+            if (!gameRunning) return;
+            update();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function updateHUD() {
+            levelDisplay.textContent = level;
+            scoreDisplay.textContent = Math.max(0, score);
+            livesDisplay.innerHTML = '&#10084;'.repeat(lives); // Heart icons
+            wordDisplay.innerHTML = '';
+            if(!currentWord) return;
+            currentWord.split('').forEach((char, index) => {
+                const slot = document.createElement('div');
+                slot.className = 'letter-slot';
+                slot.textContent = wordProgress[index] === '_' ? '' : wordProgress[index];
+                if (wordProgress[index] !== '_') slot.classList.add('filled');
+                wordDisplay.appendChild(slot);
+            });
+        }
+
+        function updateBossHealthBar() {
+            const percentage = (boss.hp / boss.maxHp) * 100;
+            bossHealthBar.style.width = percentage + '%';
+        }
+        
+        function showMessage(title, subtitle) {
+            startScreen.querySelector('h2').textContent = title;
+            startScreen.querySelector('p').textContent = subtitle;
+            startScreen.style.display = 'flex';
+            startScreen.querySelector('button').style.display = 'none';
+            if (gameRunning) setTimeout(() => { startScreen.style.display = 'none'; }, 2000);
+        }
+
+        function gameOver(title, reason) {
+            gameRunning = false;
+            isBossBattle = false;
+            bossHealthContainer.style.display = 'none';
+            showMessage(title, `${reason} Final Score: ${score}.`);
+            const button = startScreen.querySelector('button');
+            button.textContent = "RETRY";
+            button.style.display = 'block';
+        }
+
+        function startGame() {
+            startScreen.style.display = 'none';
+            score = 0; level = 1; lives = 3; isBossBattle = false;
+            gameRunning = true;
+            shuffleArray(words);
+            initLevel(level);
+            gameLoop();
+            draw(); // Start render loop
+        }
+        
+        // --- Event Listeners ---
+        window.addEventListener('resize', resizeCanvas);
+        startBtn.addEventListener('click', startGame);
+
+        document.addEventListener('keydown', (e) => { keys[e.code] = true; updatePlayerMovement(); });
+        document.addEventListener('keyup', (e) => { keys[e.code] = false; updatePlayerMovement(); });
+        
+        const btnUp = document.getElementById('btn-up');
+        const btnDown = document.getElementById('btn-down');
+        const btnLeft = document.getElementById('btn-left');
+        const btnRight = document.getElementById('btn-right');
+
+        function handleBtnPress(key, isActive) { keys[key] = isActive; updatePlayerMovement(); }
+
+        btnUp.addEventListener('touchstart', (e) => { e.preventDefault(); handleBtnPress('ArrowUp', true); });
+        btnDown.addEventListener('touchstart', (e) => { e.preventDefault(); handleBtnPress('ArrowDown', true); });
+        btnLeft.addEventListener('touchstart', (e) => { e.preventDefault(); handleBtnPress('ArrowLeft', true); });
+        btnRight.addEventListener('touchstart', (e) => { e.preventDefault(); handleBtnPress('ArrowRight', true); });
+
+        btnUp.addEventListener('touchend', (e) => { e.preventDefault(); handleBtnPress('ArrowUp', false); });
+        btnDown.addEventListener('touchend', (e) => { e.preventDefault(); handleBtnPress('ArrowDown', false); });
+        btnLeft.addEventListener('touchend', (e) => { e.preventDefault(); handleBtnPress('ArrowLeft', false); });
+        btnRight.addEventListener('touchend', (e) => { e.preventDefault(); handleBtnPress('ArrowRight', false); });
+        
+        function updatePlayerMovement() {
+            player.dx = 0;
+            player.dy = 0;
+            if (keys['ArrowLeft'] || keys['KeyA']) player.dx = -player.speed;
+            if (keys['ArrowRight'] || keys['KeyD']) player.dx = player.speed;
+            if (keys['ArrowUp'] || keys['KeyW']) player.dy = -player.speed;
+            if (keys['ArrowDown'] || keys['KeyS']) player.dy = player.speed;
+        }
+
+        resizeCanvas();
+    </script>
+</body>
+</html>
